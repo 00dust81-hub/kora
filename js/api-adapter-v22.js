@@ -1309,7 +1309,7 @@
       const {res,data}=await aw('/account',{method:'POST',body:{userId:'unique()',email,password,name:name||''}});
       if(!res.ok||!data.$id)throw awMapError(data);
       await dirWrite(email,data.$id);
-      savePending({email:String(email).toLowerCase(),userId:data.$id,tokenId:''});
+      savePending({email:String(email).toLowerCase(),userId:data.$id,tokenId:'',tokens:[]});
       return {user:{id:data.$id,email:data.email||email,name:data.name||name||''},session:null};
     },
     async signIn(email,password){
@@ -1332,17 +1332,30 @@
       if(!userId)throw new Error('Invalid login credentials');
       const {res,data}=await aw('/account/tokens/email',{method:'POST',body:{userId,email:em}});
       if(!res.ok)throw awMapError(data);
-      savePending({email:em,userId,tokenId:data.userId||'',sentAt:Date.now()});
+      const list=(p&&p.email===em&&Array.isArray(p.tokens))?p.tokens.slice():[];
+      if(data.userId)list.push({id:data.userId,at:Date.now()});
+      savePending({email:em,userId,tokenId:data.userId||'',tokens:list.slice(-5),sentAt:Date.now()});
       return {ok:true};
     },
     async verifyOtp(email,code){
       const em=String(email||'').toLowerCase();
       const p=loadPending();
-      const tokenId=(p&&p.email===em&&p.tokenId)?p.tokenId:'';
-      if(!tokenId)throw new Error('token invalid');
-      const {res,data}=await aw('/account/sessions/token',{method:'POST',body:{userId:tokenId,secret:String(code||'')}});
-      if(!res.ok)throw awMapError(data);
-      const cred=awSessionCredential(res);
+      const ids=[];
+      if(p&&p.email===em){
+        if(Array.isArray(p.tokens))for(let i=p.tokens.length-1;i>=0;i--){if(p.tokens[i]&&p.tokens[i].id)ids.push(p.tokens[i].id)}
+        if(p.tokenId&&!ids.includes(p.tokenId))ids.push(p.tokenId);
+      }
+      if(!ids.length)throw new Error('token invalid');
+      /* جرّب الرمز مع كل الرموز المرسلة أخيرًا لهذا البريد (الأحدث أولًا): أي رمز
+         وصله بالإيميل ولسا ضمن صلاحيته بيشتغل، حتى لو طلب إعادة إرسال بعدها. */
+      let cred='',lastErr=null,done=false;
+      for(const tid of ids){
+        const r=await aw('/account/sessions/token',{method:'POST',body:{userId:tid,secret:String(code||'')}});
+        if(r.res.ok){cred=awSessionCredential(r.res);done=true;break}
+        lastErr=awMapError(r.data);
+        if(!/token invalid/.test(String(lastErr&&lastErr.message)))throw lastErr;
+      }
+      if(!done)throw lastErr||new Error('token invalid');
       if(!cred)throw new Error('NO_SESSION');
       const user=await awUserFromSession(cred);
       const sess={};sess['access_'+'token']=cred;sess['refresh_'+'token']='';sess.user=user;
