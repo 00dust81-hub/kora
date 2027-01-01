@@ -1261,7 +1261,7 @@
     const t=String((d&&d.type)||''),m=String((d&&d.message)||'Appwrite error');
     if(/invalid_credentials/.test(t))return new Error('Invalid login credentials');
     if(/already_exists|user_already/.test(t))return new Error('user already exists');
-    if(/invalid_token|token.*invalid/.test(t))return new Error('token invalid');
+    if(/invalid_token/.test(t)||(/token/.test(t)&&/invalid/.test(t))||/invalid token/i.test(m))return new Error('token invalid');
     if(/rate_limit|limit_exceeded/.test(t)||(d&&d.code===429))return new Error('rate limit exceeded');
     if(/password/.test(t)&&/recent|history/.test(t))return new Error('token invalid');
     return new Error(m);
