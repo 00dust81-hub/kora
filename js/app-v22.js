@@ -789,7 +789,7 @@ function showOtp(email,{title='تأكيد البريد الإلكتروني',res
  const boxes=$$('.otp-box');if(boxes[0])boxes[0].focus();
  const targetEmail=()=>sentTo||($('#otpEmail')?$('#otpEmail').value.trim():'');
  const send=async()=>{const em=targetEmail();if(!em)return toast('اكتب بريدك الإلكتروني أولًا.');sentTo=em;const b=$('#otpResend');b.disabled=true;b.textContent='جارٍ الإرسال من الخادم…';
-  try{await KoraAPI.auth.sendOtp(em);toast('أُرسل رمز تحقق حقيقي إلى بريدك.');let left=30;b.textContent=`إعادة الإرسال بعد ${left} ثانية`;const t=setInterval(()=>{const bb=$('#otpResend');if(!bb)return clearInterval(t);left--;if(left<=0){clearInterval(t);bb.disabled=false;bb.textContent='إعادة إرسال الرمز'}else bb.textContent=`إعادة الإرسال بعد ${left} ثانية`},1000)}
+  try{await KoraAPI.auth.sendOtp(em);toast('أُرسل رمز تحقق حقيقي إلى بريدك.');let left=60;b.textContent=`إعادة الإرسال بعد ${left} ثانية`;const t=setInterval(()=>{const bb=$('#otpResend');if(!bb)return clearInterval(t);left--;if(left<=0){clearInterval(t);bb.disabled=false;bb.textContent='إعادة إرسال الرمز'}else bb.textContent=`إعادة الإرسال بعد ${left} ثانية`},1000)}
   catch(err){b.disabled=false;b.textContent='إعادة إرسال الرمز';toast(authErrorText(err))}};
  const verify=async()=>{
   const code=boxes.map(b=>b.value).join('');

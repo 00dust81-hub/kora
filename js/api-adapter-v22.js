@@ -1323,12 +1323,16 @@
     },
     async sendOtp(email){
       const em=String(email||'').toLowerCase();
-      let p=loadPending();let userId=(p&&p.email===em&&p.userId)?p.userId:'';
+      let p=loadPending();
+      /* رمز واحد فقط: إن أُرسل رمز قبل أقل من 50 ثانية لنفس البريد، نعيد استخدام
+         الرمز نفسه ولا ننشئ رمزًا جديدًا يلغي القديم ويعمل لخبطة بالإيميلات. */
+      if(p&&p.email===em&&p.tokenId&&p.sentAt&&(Date.now()-p.sentAt)<50000)return {ok:true,reused:true};
+      let userId=(p&&p.email===em&&p.userId)?p.userId:'';
       if(!userId)userId=await dirLookup(em);
       if(!userId)throw new Error('Invalid login credentials');
       const {res,data}=await aw('/account/tokens/email',{method:'POST',body:{userId,email:em}});
       if(!res.ok)throw awMapError(data);
-      savePending({email:em,userId,tokenId:data.userId||''});
+      savePending({email:em,userId,tokenId:data.userId||'',sentAt:Date.now()});
       return {ok:true};
     },
     async verifyOtp(email,code){
