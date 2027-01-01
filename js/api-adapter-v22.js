@@ -1253,16 +1253,9 @@
   const AW_T_DIR='directory';
   const SESSION_KEY='kora_session';
   const PENDING_KEY='kora_aw_pending';
-  const OTP_FN='kora-otp';
-  /* نظام الرمز الخاص بالموقع: دالة خادم ترسل رمزًا واحدًا من 6 أرقام صالحًا ساعة
-     كاملة، وإعادة الإرسال كل 60 ثانية، والفحص على الخادم — بلا رموز Appwrite
-     المدمجة (صلاحيتها 15 دقيقة ثابتة) وبلا حدود طلبات تقفل الحساب. */
-  async function otpFn(payload){
-    const res=await fetch(AW_EP+'/functions/'+OTP_FN+'/executions',{method:'POST',headers:{'X-Appwrite-Project':AW_PJ,'Content-Type':'application/json'},body:JSON.stringify({body:JSON.stringify(payload),async:false})});
-    let ex={};try{ex=await res.json()}catch(e){}
-    let out={};try{out=JSON.parse(ex.responseBody||'{}')}catch(e){}
-    return out;
-  }
+  /* ملاحظة (قرار أحمد 2027-01-01): رمز Appwrite المدمج (15 دقيقة) هو المعتمد
+     مؤقتًا. نظام الرمز الخاص (ساعة كاملة) مبني ومجرّب وجاهز بالدالة kora-otp،
+     وينقصه فقط ناقل بريد بلا بوابة بطاقة/هاتف — عند توفره يُعاد الربط به. */
   function loadSession(){try{return JSON.parse(localStorage.getItem(SESSION_KEY)||'null')}catch(e){return null}}
   function saveSession(s){try{if(s)localStorage.setItem(SESSION_KEY,JSON.stringify(s));else localStorage.removeItem(SESSION_KEY)}catch(e){} return s}
   function loadPending(){try{return JSON.parse(localStorage.getItem(PENDING_KEY)||'null')}catch(e){return null}}
@@ -1333,25 +1326,44 @@
     },
     async sendOtp(email){
       const em=String(email||'').toLowerCase();
-      const out=await otpFn({action:'send',email:em});
-      /* الخادم نفسه يفرض رمزًا واحدًا ومهلة 60 ثانية بين الإرسالين: إن كان في
-         رمز فعّال لم تمرّ عليه الدقيقة، نعتبر الإرسال تمّ (الرمز بالطريق/واصل). */
-      if(out&&out.ok){savePending({email:em,sentAt:Date.now()});return {ok:true}}
-      if(out&&out.error==='cooldown'){savePending({email:em,sentAt:Date.now()});return {ok:true,reused:true}}
-      throw new Error('تعذر إرسال الرمز الآن، حاول بعد قليل');
+      let p=loadPending();
+      /* رمز واحد فقط: إن أُرسل رمز قبل أقل من 50 ثانية لنفس البريد، نعيد استخدام
+         الرمز نفسه ولا ننشئ رمزًا جديدًا يلغي القديم ويعمل لخبطة بالإيميلات. */
+      if(p&&p.email===em&&p.tokenId&&p.sentAt&&(Date.now()-p.sentAt)<50000)return {ok:true,reused:true};
+      let userId=(p&&p.email===em&&p.userId)?p.userId:'';
+      if(!userId)userId=await dirLookup(em);
+      if(!userId)throw new Error('Invalid login credentials');
+      const {res,data}=await aw('/account/tokens/email',{method:'POST',body:{userId,email:em}});
+      if(!res.ok)throw awMapError(data);
+      const list=(p&&p.email===em&&Array.isArray(p.tokens))?p.tokens.slice():[];
+      if(data.userId)list.push({id:data.userId,at:Date.now()});
+      savePending({email:em,userId,tokenId:data.userId||'',tokens:list.slice(-5),sentAt:Date.now()});
+      return {ok:true};
     },
     async verifyOtp(email,code){
       const em=String(email||'').toLowerCase();
-      const out=await otpFn({action:'verify',email:em,code:String(code||'')});
-      if(out&&out.ok&&out.cred){
-        const u=out.user||{};
-        const user={id:u.$id||'',email:u.email||em,name:u.name||''};
-        const sess={};sess['access_'+'token']=out.cred;sess['refresh_'+'token']='';sess.user=user;
-        savePending(null);
-        return saveSession(sess);
+      const p=loadPending();
+      const ids=[];
+      if(p&&p.email===em){
+        if(Array.isArray(p.tokens))for(let i=p.tokens.length-1;i>=0;i--){if(p.tokens[i]&&p.tokens[i].id)ids.push(p.tokens[i].id)}
+        if(p.tokenId&&!ids.includes(p.tokenId))ids.push(p.tokenId);
       }
-      if(out&&out.error==='no_account')throw new Error('Invalid login credentials');
-      throw new Error('token invalid');
+      if(!ids.length)throw new Error('token invalid');
+      /* جرّب الرمز مع كل الرموز المرسلة أخيرًا لهذا البريد (الأحدث أولًا): أي رمز
+         وصله بالإيميل ولسا ضمن صلاحيته بيشتغل، حتى لو طلب إعادة إرسال بعدها. */
+      let cred='',lastErr=null,done=false;
+      for(const tid of ids){
+        const r=await aw('/account/sessions/token',{method:'POST',body:{userId:tid,secret:String(code||'')}});
+        if(r.res.ok){cred=awSessionCredential(r.res);done=true;break}
+        lastErr=awMapError(r.data);
+        if(!/token invalid/.test(String(lastErr&&lastErr.message)))throw lastErr;
+      }
+      if(!done)throw lastErr||new Error('token invalid');
+      if(!cred)throw new Error('NO_SESSION');
+      const user=await awUserFromSession(cred);
+      const sess={};sess['access_'+'token']=cred;sess['refresh_'+'token']='';sess.user=user;
+      savePending(null);
+      return saveSession(sess);
     },
     async sendPasswordReset(email){return auth.sendOtp(email)},
     async updatePassword(access,newPassword){
