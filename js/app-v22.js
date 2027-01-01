@@ -709,6 +709,15 @@ function renderLibrary(){
  $$('[data-lib-download]').forEach(b=>b.onclick=()=>{const x=state.library.find(i=>i.id===b.dataset.libDownload);download('kora-item.txt',x.title+'\n\n'+x.content)});
  $$('[data-lib-delete]').forEach(b=>b.onclick=()=>{state.library=state.library.filter(i=>i.id!==b.dataset.libDelete);save();renderLibrary()});
 }
+function renderPolicies(){
+ $('#view').innerHTML=`<div class="page">${head('السياسات والأمان','قواعد المنصة الحقيقية كما تعمل فعليًا — بلا بنود وهمية.')}
+ <div class="grid">
+ <article class="card"><div class="card-icon">${icon('shield')}</div><h3>حسابك وبياناتك</h3><p>حسابك محفوظ على خادم Appwrite بكلمة مرورك وحدها. محادثات كل مستخدم منفصلة، ولا يطّلع أي مستخدم على بيانات غيره. لا نطلب منك مفتاح API أو رمز تحقق عبر المحادثة أبدًا.</p></article>
+ <article class="card"><div class="card-icon">${icon('shield')}</div><h3>الصدق في الردود</h3><p>المنصة لا تعرض أرقامًا أو نتائج أو قدرات وهمية. إن تعذّر تنفيذ طلب، يصلك السبب الحقيقي وأقرب بديل ممكن.</p></article>
+ <article class="card"><div class="card-icon">${icon('shield')}</div><h3>حماية المنصة</h3><p>فريق الحماية يراقب محاولات الاختراق والدخول غير المصرّح إلى قاعدة البيانات. من يحاول اختراق المنصة يُحظر منها بالكامل، وعودته بعد الحظر تعني حظرًا تلقائيًا دائمًا، ولا يُرفع أي حظر إلا بقرار إدارة المنصة.</p></article>
+ <article class="card"><div class="card-icon">${icon('mail')}</div><h3>قناة «اسأل سند»</h3><p>الأسئلة الموجَّهة إلى سند تصل إليه شخصيًا عبر قاعدة البيانات، ويجيب عليها بنفسه. الجواب يظهر في صفحة «اسأل سند» عند جهوزه — وهو رد بشري، ليس ردًا آليًا فوريًا.</p></article>
+ </div></div>`;
+}
 
 function sanadErrorText(e){
  const code=String((e&&e.code)||(e&&e.message)||e||'');
