@@ -1237,8 +1237,7 @@
   async function testProvider(id){
     const live=await viaProxy('health',{provider:id}).catch(e=>{return null});
     if(live) return live;
-    await wait(450);
-    return {ok:true,simulated:true,message:'الواجهة جاهزة؛ الربط الحي يحتاج خادم مفاتيح آمنًا.'};
+    return {ok:false,message:'تعذّر الوصول إلى الخادم الآن.'};
   }
   /* ============ المصادقة الحقيقية (Appwrite) وقناة «اسأل سند» (TablesDB) ============
      الحسابات على خادم Appwrite (مشروع kora): إنشاء حساب، ورمز تحقق حقيقي من 6 أرقام
