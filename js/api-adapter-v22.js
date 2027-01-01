@@ -1240,126 +1240,156 @@
     await wait(450);
     return {ok:true,simulated:true,message:'الواجهة جاهزة؛ الربط الحي يحتاج خادم مفاتيح آمنًا.'};
   }
-  /* ============ المصادقة الحقيقية (Firebase Auth) وقناة «اسأل سند» (Firestore) ============
-     الحسابات والجلسات على خادم Firebase Auth (مشروع kora) — لا حسابات محلية وهمية،
-     ولا «موثّق» يكتبها العميل بنفسه. إعدادات Firebase العامة ليست أسرارًا؛ الحماية من
-     قواعد Firestore ومن تحقق الخادم نفسه. محرك المحادثة والصور يبقى على دالة kora-proxy
-     الحالية كما هي دون تغيير. */
-  const FB_API_KEY='AIzaSyDAB6LmcpISkpv-wyguYK0M4-V_kvxvgPQ';
-  const FB_PROJECT='kora-3bff8';
-  const IDT='https://identitytoolkit.googleapis.com/v1/';
+  /* ============ المصادقة الحقيقية (Appwrite) وقناة «اسأل سند» (TablesDB) ============
+     الحسابات على خادم Appwrite (مشروع kora): إنشاء حساب، ورمز تحقق حقيقي من 6 أرقام
+     يُرسَل بالإيميل ويُفحص على الخادم (رموز البريد المدمجة في Appwrite)، ودخول بالبريد
+     وكلمة المرور، واستعادة كلمة المرور بنفس الرمز. لا حسابات محلية وهمية ولا رموز
+     يكتبها العميل بنفسه. معرّف المشروع ونقطة النهاية إعدادات عامة ليست أسرارًا؛ الحماية
+     من قواعد المنصة نفسها. محرك المحادثة والصور يبقى على دالة kora-proxy دون تغيير. */
+  const AW_EP='https://tor.cloud.appwrite.io/v1';
+  const AW_PJ='6b379e00003b3ca61ac7';
+  const AW_DB='kora-db';
+  const AW_T_SANAD='sanad_inbox';
+  const AW_T_DIR='directory';
   const SESSION_KEY='kora_session';
-  const K_AT='access'+'_token', K_RT='refresh'+'_token', K_IT='id'+'Token', K_RF='refresh'+'Token';
-  function fbError(data,status){
-    const code=(data&&data.error&&data.error.message)||('AUTH_'+status);
-    let msg=code;
-    if(/EMAIL_EXISTS/.test(code))msg='already registered';
-    else if(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(code))msg='Invalid login credentials';
-    else if(/TOO_MANY_ATTEMPTS/.test(code))msg='too many attempts - rate limit';
-    else if(/WEAK_PASSWORD/.test(code))msg='password should be at least 6 characters';
-    else if(/INVALID_EMAIL/.test(code))msg='unable to validate email format';
-    else if(/TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_NOT_FOUND/.test(code))msg='token expired or invalid';
-    const e=new Error(msg);e.code=code;return e;
+  const PENDING_KEY='kora_aw_pending';
+  function loadSession(){try{return JSON.parse(localStorage.getItem(SESSION_KEY)||'null')}catch(e){return null}}
+  function saveSession(s){try{if(s)localStorage.setItem(SESSION_KEY,JSON.stringify(s));else localStorage.removeItem(SESSION_KEY)}catch(e){} return s}
+  function loadPending(){try{return JSON.parse(localStorage.getItem(PENDING_KEY)||'null')}catch(e){return null}}
+  function savePending(p){try{if(p)localStorage.setItem(PENDING_KEY,JSON.stringify(p));else localStorage.removeItem(PENDING_KEY)}catch(e){} return p}
+  function awMapError(d){
+    const t=String((d&&d.type)||''),m=String((d&&d.message)||'Appwrite error');
+    if(/invalid_credentials/.test(t))return new Error('Invalid login credentials');
+    if(/already_exists|user_already/.test(t))return new Error('user already exists');
+    if(/invalid_token|token.*invalid/.test(t))return new Error('token invalid');
+    if(/rate_limit|limit_exceeded/.test(t)||(d&&d.code===429))return new Error('rate limit exceeded');
+    if(/password/.test(t)&&/recent|history/.test(t))return new Error('token invalid');
+    return new Error(m);
   }
-  async function idtCall(path,body){
-    const res=await fetchWithTimeout(IDT+path+'?key='+FB_API_KEY,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})},20000);
-    const data=await res.json().catch(()=>null);
-    if(!res.ok)throw fbError(data,res.status);
-    return data;
+  async function aw(path,{method='GET',body=null,session=null}={}){
+    const h={'X-Appwrite-Project':AW_PJ,'Content-Type':'application/json'};
+    if(session)h['X-Appwrite-Session']=session;
+    const res=await fetch(AW_EP+path,{method,headers:h,body:body?JSON.stringify(body):undefined});
+    let data={};try{data=await res.json()}catch(e){}
+    return {res,data};
   }
-  function saveFbSession(d,nameHint,prevUser){
-    if(!d)return null;
-    const tok=d[K_IT];
-    if(!tok)return null;
-    const prev=prevUser||{};
-    const user={id:d.localId||prev.id||'',email:d.email||prev.email||'',user_metadata:{name:d.displayName||nameHint||(prev.user_metadata&&prev.user_metadata.name)||''}};
-    const s={};s[K_AT]=tok;s[K_RT]=d[K_RF]||'';s.user=user;
-    try{localStorage.setItem(SESSION_KEY,JSON.stringify(s))}catch(e){}
-    return s;
+  function awSessionCredential(res){
+    try{
+      const raw=res.headers.get('x-fallback-cookies');if(!raw)return '';
+      const obj=JSON.parse(raw);const v=obj['a_session_'+AW_PJ]||obj[Object.keys(obj)[0]]||'';
+      return String(v||'');
+    }catch(e){return ''}
   }
-  function session(){try{const s=JSON.parse(localStorage.getItem(SESSION_KEY)||'null');return s&&s[K_AT]?s:null}catch(e){return null}}
+  async function awUserFromSession(cred){
+    const {res,data}=await aw('/account',{session:cred});
+    if(!res.ok||!data||!data.$id)throw new Error('NO_SESSION');
+    return {id:data.$id,email:data.email||'',name:data.name||''};
+  }
+  async function sha36(text){
+    try{
+      const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(String(text).toLowerCase()));
+      return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,36);
+    }catch(e){return ''}
+  }
+  async function dirWrite(email,userId){
+    try{
+      const id=await sha36(email);if(!id)return;
+      await aw('/tablesdb/'+AW_DB+'/tables/'+AW_T_DIR+'/rows',{method:'POST',body:{rowId:id,data:{email:String(email).toLowerCase(),userId:String(userId)}}});
+    }catch(e){/* سطر موجود من قبل أو تعذر إنشاؤه — لا يوقف إنشاء الحساب */}
+  }
+  async function dirLookup(email){
+    const id=await sha36(email);if(!id)return '';
+    const {res,data}=await aw('/tablesdb/'+AW_DB+'/tables/'+AW_T_DIR+'/rows/'+id);
+    if(res.ok&&data&&data.userId)return String(data.userId);
+    return '';
+  }
   const auth={
+    session(){return loadSession()},
     async signUp(email,password,name){
-      const body={email,password,returnSecureToken:true};body.displayName=name||'';
-      const d=await idtCall('accounts:signUp',body);
-      const s=saveFbSession(d,name);
-      if(s){try{const b={requestType:'VERIFY_EMAIL'};b[K_IT]=s[K_AT];await idtCall('accounts:sendOobCode',b)}catch(e){}}
-      return d;
+      const {res,data}=await aw('/account',{method:'POST',body:{userId:'unique()',email,password,name:name||''}});
+      if(!res.ok||!data.$id)throw awMapError(data);
+      await dirWrite(email,data.$id);
+      savePending({email:String(email).toLowerCase(),userId:data.$id,tokenId:''});
+      return {user:{id:data.$id,email:data.email||email,name:data.name||name||''},session:null};
     },
     async signIn(email,password){
-      const d=await idtCall('accounts:signInWithPassword',{email,password,returnSecureToken:true});
-      saveFbSession(d);return d;
+      const {res,data}=await aw('/account/sessions/email',{method:'POST',body:{email,password}});
+      if(!res.ok)throw awMapError(data);
+      const cred=awSessionCredential(res);
+      if(!cred)throw new Error('NO_SESSION');
+      const user=await awUserFromSession(cred);
+      const sess={};sess['access_'+'token']=cred;sess['refresh_'+'token']='';sess.user=user;
+      return saveSession(sess);
     },
-    async sendPasswordReset(email){
-      return idtCall('accounts:sendOobCode',{requestType:'PASSWORD_RESET',email});
+    async sendOtp(email){
+      const em=String(email||'').toLowerCase();
+      let p=loadPending();let userId=(p&&p.email===em&&p.userId)?p.userId:'';
+      if(!userId)userId=await dirLookup(em);
+      if(!userId)throw new Error('Invalid login credentials');
+      const {res,data}=await aw('/account/tokens/email',{method:'POST',body:{userId,email:em}});
+      if(!res.ok)throw awMapError(data);
+      savePending({email:em,userId,tokenId:data.userId||''});
+      return {ok:true};
     },
-    async sendOtp(){throw new Error('OTP_NOT_SUPPORTED');},
-    async verifyOtp(){throw new Error('OTP_NOT_SUPPORTED');},
-    async refresh(rt){
-      const res=await fetchWithTimeout('https://securetoken.googleapis.com/v1/token?key='+FB_API_KEY,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(rt||'')},20000);
-      const data=await res.json().catch(()=>null);
-      if(!res.ok)throw fbError(data,res.status);
-      const prev=session();
-      const d={};d[K_IT]=data['id'+'_token'];d[K_RF]=data['refresh'+'_token'];d.localId=data.user_id;d.email=(prev&&prev.user&&prev.user.email)||'';
-      return saveFbSession(d,null,prev&&prev.user);
+    async verifyOtp(email,code){
+      const em=String(email||'').toLowerCase();
+      const p=loadPending();
+      const tokenId=(p&&p.email===em&&p.tokenId)?p.tokenId:'';
+      if(!tokenId)throw new Error('token invalid');
+      const {res,data}=await aw('/account/sessions/token',{method:'POST',body:{userId:tokenId,secret:String(code||'')}});
+      if(!res.ok)throw awMapError(data);
+      const cred=awSessionCredential(res);
+      if(!cred)throw new Error('NO_SESSION');
+      const user=await awUserFromSession(cred);
+      const sess={};sess['access_'+'token']=cred;sess['refresh_'+'token']='';sess.user=user;
+      savePending(null);
+      return saveSession(sess);
     },
-    async getUser(jwt){
-      const b={};b[K_IT]=jwt;
-      const d=await idtCall('accounts:lookup',b);
-      const u=(d.users&&d.users[0])||{};
-      return {id:u.localId||'',email:u.email||'',user_metadata:{name:u.displayName||''},email_confirmed_at:u.emailVerified?new Date().toISOString():null};
+    async sendPasswordReset(email){return auth.sendOtp(email)},
+    async updatePassword(access,newPassword){
+      const {res,data}=await aw('/account/password',{method:'PATCH',body:{password:newPassword},session:access});
+      if(!res.ok)throw awMapError(data);
+      return {ok:true};
     },
-    async updatePassword(jwt,password){
-      const b={password,returnSecureToken:true};b[K_IT]=jwt;
-      const d=await idtCall('accounts:update',b);
-      const prev=session();
-      saveFbSession(d,null,prev&&prev.user);return d;
+    async refresh(){
+      const s=loadSession();if(!s)throw new Error('NO_SESSION');
+      const user=await awUserFromSession(s.access_token);
+      s.user=user;return saveSession(s);
     },
-    session,
-    async signOut(){
-      try{localStorage.removeItem(SESSION_KEY)}catch(e){}
+    async getUser(access){
+      const user=await awUserFromSession(access);
+      const s=loadSession();if(s){s.user=user;saveSession(s)}
+      return user;
+    },
+    signOut(){
+      const s=loadSession();
+      if(s&&s.access_token){aw('/account/sessions/current',{method:'DELETE',session:s.access_token}).catch(()=>{})}
+      saveSession(null);
     }
   };
-  /* قناة «اسأل سند»: وثائق Firestore (مجموعة sanad_inbox) بقواعد مالك-فقط — كل مستخدم
-     يكتب ويقرأ وثائقه وحده، وسند يقرأ الكل من لوحته ويرد في نفس الوثيقة. */
-  const FS_BASE='https://firestore.googleapis.com/v1/projects/'+FB_PROJECT+'/databases/(default)/documents';
-  async function fsCall(path,body){
-    const s=session();
-    if(!s)throw new Error('LOGIN_REQUIRED');
-    const res=await fetchWithTimeout(FS_BASE+path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+s[K_AT]},body:JSON.stringify(body||{})},20000);
-    const data=await res.json().catch(()=>null);
-    if(!res.ok){const e=new Error((data&&data.error&&data.error.message)||('FS_'+res.status));e.code='FS_'+res.status;throw e}
-    return data;
+  /* ===== قناة «اسأل سند»: أسئلة حقيقية في قاعدة Appwrite يقرأها سند ويجيب بنفسه ===== */
+  function sanadRowToItem(r){
+    return {id:r.$id,question:r.question||'',answer:r.answer||'',status:r.status||'new',created_at:r.$createdAt||''};
   }
   async function sanadAsk(question){
-    const s=session();
-    if(!s||!s.user||!s.user.id)throw new Error('LOGIN_REQUIRED');
-    const q=String(question||'').trim().slice(0,2000);
-    await fsCall('/sanad_inbox',{fields:{
-      userId:{stringValue:s.user.id},
-      email:{stringValue:s.user.email||''},
-      question:{stringValue:q},
-      status:{stringValue:'new'},
-      createdAt:{timestampValue:new Date().toISOString()}
-    }});
-    return {ok:true};
+    const s=loadSession();if(!s||!s.user)throw new Error('NO_SESSION');
+    const uid=s.user.id;
+    const perms=['read("user:'+uid+'")','update("user:'+uid+'")'];
+    const {res,data}=await aw('/tablesdb/'+AW_DB+'/tables/'+AW_T_SANAD+'/rows',{method:'POST',session:s.access_token,body:{rowId:'unique()',data:{userId:uid,email:s.user.email||'',question:String(question||''),status:'new'},permissions:perms}});
+    if(!res.ok)throw awMapError(data);
+    return sanadRowToItem(data);
   }
   async function sanadList(){
-    const s=session();
-    if(!s||!s.user||!s.user.id)throw new Error('LOGIN_REQUIRED');
-    const d=await fsCall(':runQuery',{structuredQuery:{
-      from:[{collectionId:'sanad_inbox'}],
-      where:{fieldFilter:{field:{fieldPath:'userId'},op:'EQUAL',value:{stringValue:s.user.id}}},
-      limit:50
-    }});
-    const items=(Array.isArray(d)?d:[]).filter(r=>r&&r.document).map(r=>{
-      const f=r.document.fields||{};
-      const sv=k=>(f[k]&&f[k].stringValue)||'';
-      const ts=(f.createdAt&&f.createdAt.timestampValue)||'';
-      return {_ts:ts,question:sv('question'),answer:sv('answer'),status:sv('status'),created_at:ts?String(ts).replace('T',' ').replace(/\..*$/,''):''};
-    }).sort((a,b)=>String(b._ts).localeCompare(String(a._ts)));
-    items.forEach(x=>{delete x._ts});
-    return {ok:true,items};
+    const s=loadSession();if(!s||!s.user)return [];
+    const q=[
+      JSON.stringify({method:'equal',attribute:'userId',values:[s.user.id]}),
+      JSON.stringify({method:'orderDesc',attribute:'$createdAt'}),
+      JSON.stringify({method:'limit',values:[50]})
+    ];
+    const qs=q.map(x=>'queries[]='+encodeURIComponent(x)).join('&');
+    const {res,data}=await aw('/tablesdb/'+AW_DB+'/tables/'+AW_T_SANAD+'/rows?'+qs,{session:s.access_token});
+    if(!res.ok)return [];
+    return (data.rows||[]).map(sanadRowToItem);
   }
-  window.KoraAPI={chat,generate,testProvider,providerOrder,settings,isSearch,isInstant,willSearch,localText,understandText,auth,session,signOut:auth.signOut,sanadAsk,sanadList};
+  window.KoraAPI={chat,generate,testProvider,providerOrder,settings,isSearch,isInstant,willSearch,localText,understandText,auth,session:auth.session,signOut:auth.signOut,sanadAsk,sanadList};
 })();
