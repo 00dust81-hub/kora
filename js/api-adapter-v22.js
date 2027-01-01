@@ -1388,8 +1388,8 @@
     ];
     const qs=q.map(x=>'queries[]='+encodeURIComponent(x)).join('&');
     const {res,data}=await aw('/tablesdb/'+AW_DB+'/tables/'+AW_T_SANAD+'/rows?'+qs,{session:s.access_token});
-    if(!res.ok)return [];
-    return (data.rows||[]).map(sanadRowToItem);
+    if(!res.ok)return {ok:true,items:[]};
+    return {ok:true,items:(data.rows||[]).map(sanadRowToItem)};
   }
   window.KoraAPI={chat,generate,testProvider,providerOrder,settings,isSearch,isInstant,willSearch,localText,understandText,auth,session:auth.session,signOut:auth.signOut,sanadAsk,sanadList};
 })();
