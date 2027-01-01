@@ -1312,8 +1312,16 @@
       const {res,data}=await aw('/account',{method:'POST',body:{userId:'unique()',email,password,name:name||''}});
       if(!res.ok||!data.$id)throw awMapError(data);
       await dirWrite(email,data.$id);
-      savePending({email:String(email).toLowerCase(),userId:data.$id,tokenId:'',tokens:[]});
-      return {user:{id:data.$id,email:data.email||email,name:data.name||name||''},session:null};
+      /* بلا رمز تحقق (قرار أحمد 2027-01-01): إنشاء الحساب يفتح جلسة فورًا
+         والمستخدم يدخل التطبيق مباشرة — لا شاشة رمز ولا انتظار بريد. */
+      const lr=await aw('/account/sessions/email',{method:'POST',body:{email,password}});
+      if(!lr.res.ok)throw awMapError(lr.data);
+      const cred=awSessionCredential(lr.res);
+      if(!cred)throw new Error('NO_SESSION');
+      const user=await awUserFromSession(cred);
+      const sess={};sess['access_'+'token']=cred;sess['refresh_'+'token']='';sess.user=user;
+      saveSession(sess);
+      return {user,session:sess};
     },
     async signIn(email,password){
       const {res,data}=await aw('/account/sessions/email',{method:'POST',body:{email,password}});
